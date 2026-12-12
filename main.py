@@ -1,85 +1,114 @@
-# ============================================================
-# NUTRICARE AI
-# DEPLOYMENT STEP 5
-# FASTAPI BACKEND DEVELOPMENT
-# ============================================================
 
-from pathlib import Path
-from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+# ==========================================================
+# NUTRICARE AI - FASTAPI ML BACKEND
+# Version: 1.1.0
+# GET APIs + POST Prediction APIs
+# Research Prototype Only
+# ==========================================================
 
+import os
 import json
 import logging
-import warnings
-
+import secrets
 import joblib
+import uvicorn
 
-from fastapi import FastAPI, HTTPException
-from sklearn.exceptions import InconsistentVersionWarning
+from pathlib import Path
+from datetime import datetime, timezone
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+from prediction import create_prediction_router
 
 
-# ============================================================
+# ==========================================================
 # 1. APPLICATION CONFIGURATION
-# ============================================================
+# ==========================================================
 
 APP_NAME = "NutriCare AI"
-
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 BASE_DIR = Path(__file__).resolve().parent
-
 MODEL_DIR = BASE_DIR / "models"
 
 CLINICAL_USE_ALLOWED = False
+
+RESEARCH_API_KEY = os.getenv(
+    "RESEARCH_API_KEY", ""
+)
+
+RESEARCH_PREDICTIONS_ENABLED = (
+    os.getenv(
+        "ENABLE_RESEARCH_PREDICTIONS",
+        "false"
+    ).lower() == "true"
+)
+
+
+# ==========================================================
+# 2. LOGGING CONFIGURATION
+# ==========================================================
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s"
 )
 
-logger = logging.getLogger("nutricare")
-
-warnings.filterwarnings(
-    "error",
-    category=InconsistentVersionWarning
-)
+logger = logging.getLogger("NutriCareAI")
 
 
-# ============================================================
-# 2. MODEL CONFIGURATION
-# ============================================================
+# ==========================================================
+# 3. MODEL CONFIGURATION
+# ==========================================================
 
 MODEL_CONFIG = {
 
     "food_recommendation": {
+
         "folder": "model1_food",
+
         "filename": "food_recommendation_model.joblib",
+
         "algorithm": "LightGBM",
+
         "task": "classification",
+
         "expected_features": 28
     },
 
     "dietary_compliance": {
+
         "folder": "model2_compliance",
+
         "filename": "dietary_compliance_model.joblib",
+
         "algorithm": "LightGBM",
+
         "task": "regression",
+
         "expected_features": 8
     },
 
     "health_trend": {
+
         "folder": "model3_health",
+
         "filename": "health_trend_model.joblib",
+
         "algorithm": "XGBoost",
+
         "task": "classification",
+
         "expected_features": 14
     }
 }
 
 
-# ============================================================
-# 3. MODEL STORAGE
-# ============================================================
+# ==========================================================
+# 4. GLOBAL MODEL STORAGE
+# ==========================================================
 
 LOADED_MODELS = {}
 
@@ -90,14 +119,20 @@ MODEL_FEATURES = {}
 MODEL_STATUS = {}
 
 
-# ============================================================
-# 4. UTILITY FUNCTIONS
-# ============================================================
+# ==========================================================
+# 5. TIMESTAMP FUNCTION
+# ==========================================================
 
-def current_time():
+def get_timestamp():
 
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(
+        timezone.utc
+    ).isoformat()
 
+
+# ==========================================================
+# 6. EXTRACT MODEL INPUT FEATURES
+# ==========================================================
 
 def extract_features(model):
 
@@ -118,60 +153,75 @@ def extract_features(model):
     if features is None:
 
         raise ValueError(
-            "Model input feature names unavailable."
+            "Model input features unavailable"
         )
 
-    return [str(feature) for feature in features]
+    return [
+        str(feature)
+        for feature in features
+    ]
 
 
-# ============================================================
-# 5. LOAD INDIVIDUAL MODEL
-# ============================================================
+# ==========================================================
+# 7. LOAD MODEL METADATA
+# ==========================================================
 
-def load_model(model_name, config):
+def load_metadata(folder):
 
-    model_path = (
-        MODEL_DIR
-        / config["folder"]
-        / config["filename"]
+    metadata_files = sorted(
+        folder.glob("*.json")
     )
 
-    metadata_path = (
-        MODEL_DIR
-        / config["folder"]
-        / "model_metadata.json"
-    )
+    if len(metadata_files) != 1:
 
-    if not model_path.is_file():
-
-        raise FileNotFoundError(
-            f"Model not found: {model_path}"
+        raise ValueError(
+            f"Expected exactly one metadata JSON: {folder.name}"
         )
 
-    if not metadata_path.is_file():
+    metadata_path = metadata_files[0]
 
-        raise FileNotFoundError(
-            f"Metadata not found: {metadata_path}"
-        )
-
-    # Load trusted locally trained model only.
-
-    model = joblib.load(model_path)
-
-    with metadata_path.open(
+    with open(
+        metadata_path,
         "r",
-        encoding="utf-8-sig"
+        encoding="utf-8"
     ) as file:
 
         metadata = json.load(file)
 
     if not isinstance(metadata, dict) or not metadata:
 
-        raise ValueError("Invalid model metadata.")
+        raise ValueError(
+            "Model metadata is invalid or empty"
+        )
 
-    if not callable(getattr(model, "predict", None)):
+    return metadata
 
-        raise ValueError("predict() unavailable.")
+
+# ==========================================================
+# 8. LOAD INDIVIDUAL ML MODEL
+# ==========================================================
+
+def load_model(model_name, config):
+
+    logger.info(
+        "Loading model: %s",
+        model_name
+    )
+
+    folder = MODEL_DIR / config["folder"]
+
+    model_path = folder / config["filename"]
+
+    if not model_path.is_file():
+
+        raise FileNotFoundError(
+            f"Model file missing: {model_path}"
+        )
+
+    # Load trusted project model files only.
+    model = joblib.load(model_path)
+
+    metadata = load_metadata(folder)
 
     features = extract_features(model)
 
@@ -180,14 +230,24 @@ def load_model(model_name, config):
     if len(features) != expected_count:
 
         raise ValueError(
-            f"Feature mismatch for {model_name}. "
-            f"Expected {expected_count}, "
-            f"found {len(features)}."
+            f"{model_name}: Expected "
+            f"{expected_count} features, "
+            f"found {len(features)}"
         )
 
-    if len(set(features)) != len(features):
+    if len(features) != len(set(features)):
 
-        raise ValueError("Duplicate feature names.")
+        raise ValueError(
+            "Duplicate model input features"
+        )
+
+    if not callable(
+        getattr(model, "predict", None)
+    ):
+
+        raise ValueError(
+            "Model does not support prediction"
+        )
 
     if config["task"] == "classification":
 
@@ -196,7 +256,7 @@ def load_model(model_name, config):
         ):
 
             raise ValueError(
-                "predict_proba() unavailable."
+                "Classification probability unavailable"
             )
 
     LOADED_MODELS[model_name] = model
@@ -225,24 +285,36 @@ def load_model(model_name, config):
     )
 
 
-# ============================================================
-# 6. LOAD ALL THREE MODELS
-# ============================================================
+# ==========================================================
+# 9. LOAD ALL THREE MODELS
+# ==========================================================
 
 def load_all_models():
 
-    logger.info("Starting NutriCare AI model loading")
-
     LOADED_MODELS.clear()
+
     MODEL_METADATA.clear()
+
     MODEL_FEATURES.clear()
+
     MODEL_STATUS.clear()
+
+    logger.info("=" * 60)
+
+    logger.info(
+        "NUTRICARE AI - MODEL LOADING STARTED"
+    )
+
+    logger.info("=" * 60)
 
     for model_name, config in MODEL_CONFIG.items():
 
         try:
 
-            load_model(model_name, config)
+            load_model(
+                model_name,
+                config
+            )
 
         except Exception:
 
@@ -252,30 +324,63 @@ def load_all_models():
             )
 
             MODEL_STATUS[model_name] = {
+
                 "status": "FAILED",
+
                 "clinical_use_allowed": False
             }
 
-    if len(LOADED_MODELS) != len(MODEL_CONFIG):
+    total_models = len(MODEL_CONFIG)
 
-        raise RuntimeError(
-            "Required ML models failed to load."
-        )
+    loaded_models = len(LOADED_MODELS)
+
+    failed_models = total_models - loaded_models
+
+    logger.info("=" * 60)
 
     logger.info(
-        "All %s ML models loaded successfully",
-        len(LOADED_MODELS)
+        "Total models: %s",
+        total_models
     )
 
+    logger.info(
+        "Loaded models: %s",
+        loaded_models
+    )
 
-# ============================================================
-# 7. APPLICATION LIFESPAN
-# ============================================================
+    logger.info(
+        "Failed models: %s",
+        failed_models
+    )
+
+    logger.info("=" * 60)
+
+    if failed_models > 0:
+
+        raise RuntimeError(
+            "One or more ML models failed to load"
+        )
+
+
+# ==========================================================
+# 10. APPLICATION LIFESPAN
+# ==========================================================
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
-    logger.info("NutriCare AI API starting")
+    logger.info(
+        "Starting NutriCare AI Backend"
+    )
+
+    if RESEARCH_PREDICTIONS_ENABLED:
+
+        if len(RESEARCH_API_KEY) < 32:
+
+            raise RuntimeError(
+                "Research API key must contain "
+                "at least 32 characters"
+            )
 
     load_all_models()
 
@@ -285,25 +390,31 @@ async def lifespan(app: FastAPI):
 
     finally:
 
+        logger.info(
+            "Shutting down NutriCare AI Backend"
+        )
+
         LOADED_MODELS.clear()
+
         MODEL_METADATA.clear()
+
         MODEL_FEATURES.clear()
+
         MODEL_STATUS.clear()
 
-        logger.info("NutriCare AI API stopped")
 
-
-# ============================================================
-# 8. CREATE FASTAPI APPLICATION
-# ============================================================
+# ==========================================================
+# 11. FASTAPI APPLICATION
+# ==========================================================
 
 app = FastAPI(
 
     title="NutriCare AI API",
 
     description=(
-        "Research prototype for AI-based nutrition "
-        "decision support. Not approved for clinical use."
+        "AI-based nutrition decision support "
+        "research prototype. "
+        "Not approved for clinical use."
     ),
 
     version=APP_VERSION,
@@ -316,12 +427,71 @@ app = FastAPI(
 )
 
 
-# ============================================================
-# 9. ROOT ENDPOINT
-# ============================================================
+# ==========================================================
+# 12. RESEARCH API ACCESS CONTROL
+# ==========================================================
 
-@app.get("/")
-def root():
+security = HTTPBearer(auto_error=False)
+
+
+def require_research_access(
+    credentials: HTTPAuthorizationCredentials = Depends(
+        security
+    )
+):
+
+    if not RESEARCH_PREDICTIONS_ENABLED:
+
+        raise HTTPException(
+            status_code=403,
+            detail="Research predictions are disabled"
+        )
+
+    if credentials is None:
+
+        raise HTTPException(
+            status_code=401,
+            detail="Research API key required",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    if not secrets.compare_digest(
+        credentials.credentials.encode("utf-8"),
+        RESEARCH_API_KEY.encode("utf-8")
+    ):
+
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid research API key",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+
+# ==========================================================
+# 13. REGISTER POST PREDICTION ROUTER
+# ==========================================================
+
+app.include_router(
+
+    create_prediction_router(
+        LOADED_MODELS
+    ),
+
+    dependencies=[
+        Depends(require_research_access)
+    ]
+)
+
+
+# ==========================================================
+# 14. GET - HOME ENDPOINT
+# ==========================================================
+
+@app.get(
+    "/",
+    tags=["System"]
+)
+def home():
 
     return {
 
@@ -329,7 +499,9 @@ def root():
 
         "version": APP_VERSION,
 
-        "message": "Welcome to NutriCare AI API",
+        "message": (
+            "NutriCare AI ML Backend is running"
+        ),
 
         "status": "RUNNING",
 
@@ -337,28 +509,52 @@ def root():
 
         "clinical_use_allowed": False,
 
-        "documentation": "/docs"
+        "documentation": "/docs",
+
+        "health_check": "/health",
+
+        "models": "/models",
+
+        "research_predictions_enabled": (
+            RESEARCH_PREDICTIONS_ENABLED
+        ),
+
+        "timestamp": get_timestamp()
     }
 
 
-# ============================================================
-# 10. HEALTH CHECK ENDPOINT
-# ============================================================
+# ==========================================================
+# 15. GET - HEALTH CHECK
+# ==========================================================
 
-@app.get("/health")
+@app.get(
+    "/health",
+    tags=["System"]
+)
 def health_check():
 
     total_models = len(MODEL_CONFIG)
 
     loaded_models = len(LOADED_MODELS)
 
-    healthy = loaded_models == total_models
+    failed_models = total_models - loaded_models
 
-    if not healthy:
+    if failed_models > 0:
 
         raise HTTPException(
+
             status_code=503,
-            detail="Required models unavailable"
+
+            detail={
+
+                "status": "unhealthy",
+
+                "total_models": total_models,
+
+                "loaded_models": loaded_models,
+
+                "failed_models": failed_models
+            }
         )
 
     return {
@@ -371,26 +567,38 @@ def health_check():
 
         "loaded_models": loaded_models,
 
-        "failed_models": total_models - loaded_models,
+        "failed_models": failed_models,
 
         "clinical_use_allowed": False,
 
-        "timestamp": current_time()
+        "timestamp": get_timestamp()
     }
 
 
-# ============================================================
-# 11. MODEL STATUS ENDPOINT
-# ============================================================
+# ==========================================================
+# 16. GET - ALL ML MODEL STATUS
+# ==========================================================
 
-@app.get("/models")
-def get_models():
+@app.get(
+    "/models",
+    tags=["ML Models"]
+)
+def get_all_models():
 
     return {
+
+        "project": APP_NAME,
 
         "total_models": len(MODEL_CONFIG),
 
         "loaded_models": len(LOADED_MODELS),
+
+        "total_input_features": sum(
+
+            len(features)
+
+            for features in MODEL_FEATURES.values()
+        ),
 
         "models": MODEL_STATUS,
 
@@ -398,51 +606,97 @@ def get_models():
     }
 
 
-# ============================================================
-# 12. INDIVIDUAL MODEL DETAILS
-# ============================================================
+# ==========================================================
+# 17. GET - INDIVIDUAL MODEL DETAILS
+# ==========================================================
 
-@app.get("/models/{model_name}")
+@app.get(
+    "/models/{model_name}",
+    tags=["ML Models"]
+)
 def get_model_details(model_name: str):
 
     if model_name not in MODEL_CONFIG:
 
         raise HTTPException(
+
             status_code=404,
+
             detail="Model not found"
         )
 
     if model_name not in LOADED_MODELS:
 
         raise HTTPException(
+
             status_code=503,
+
             detail="Model unavailable"
         )
+
+    config = MODEL_CONFIG[model_name]
+
+    model = LOADED_MODELS[model_name]
+
+    features = MODEL_FEATURES[model_name]
+
+    classes = getattr(
+        model,
+        "classes_",
+        None
+    )
+
+    if classes is not None:
+
+        classes = classes.tolist()
+
+    else:
+
+        classes = []
 
     return {
 
         "model_name": model_name,
 
-        "status": MODEL_STATUS[model_name],
+        "status": "LOADED",
 
-        "input_features": MODEL_FEATURES[model_name],
+        "algorithm": config["algorithm"],
 
-        "feature_count": len(
-            MODEL_FEATURES[model_name]
+        "task": config["task"],
+
+        "feature_count": len(features),
+
+        "input_features": features,
+
+        "classes": classes,
+
+        "prediction_supported": True,
+
+        "probability_supported": callable(
+            getattr(
+                model,
+                "predict_proba",
+                None
+            )
         ),
 
         "clinical_use_allowed": False
     }
 
 
-# ============================================================
-# 13. CLINICAL SAFETY STATUS
-# ============================================================
+# ==========================================================
+# 18. GET - SAFETY STATUS
+# ==========================================================
 
-@app.get("/safety")
-def safety_status():
+@app.get(
+    "/safety",
+    tags=["Safety"]
+)
+def get_safety_status():
 
     return {
+
+        "project": APP_NAME,
 
         "mode": "RESEARCH_ONLY",
 
@@ -453,6 +707,12 @@ def safety_status():
         "patient_predictions_enabled": False,
 
         "patient_consumption_allowed": False,
+
+        "research_predictions_enabled": (
+            RESEARCH_PREDICTIONS_ENABLED
+        ),
+
+        "research_authentication_required": True,
 
         "nutrition_verification": "PENDING",
 
@@ -465,23 +725,29 @@ def safety_status():
         "fresh_independent_holdout": "PENDING",
 
         "message": (
-            "This API is a research prototype. "
-            "It must not be used to prescribe "
-            "patient diets or medical treatment."
+            "This system is a research prototype. "
+            "Do not use predictions to prescribe "
+            "diets or medical treatment."
         )
     }
 
 
-# ============================================================
-# 14. LOCAL SERVER EXECUTION
-# ============================================================
+# ==========================================================
+# 19. LOCAL SERVER EXECUTION
+# ==========================================================
 
 if __name__ == "__main__":
 
-    import uvicorn
-
     uvicorn.run(
+
         app,
+
         host="127.0.0.1",
+
         port=8000
     )
+
+
+# ==========================================================
+# END OF NUTRICARE AI BACKEND
+# ==========================================================
