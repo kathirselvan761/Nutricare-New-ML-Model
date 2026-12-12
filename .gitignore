@@ -1,0 +1,14 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.log
+data/
+reports/
+backups/
+*.csv
+*.xlsx
+*serviceAccount*.json
+*firebase-adminsdk*.json

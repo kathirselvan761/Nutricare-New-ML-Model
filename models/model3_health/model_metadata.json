@@ -1,0 +1,116 @@
+{
+    "project": "NutriCare AI",
+    "model_name": "optimized_xgboost",
+    "model_task": "Synthetic next-quarter health trend classification",
+    "target": "next_quarter_health_trend",
+    "target_classes": [
+        "declining",
+        "improving",
+        "stable"
+    ],
+    "numeric_features": [
+        "current_bmi",
+        "bmi_change",
+        "condition_severity_change",
+        "nutritional_gap_score",
+        "compliance_rate",
+        "compliance_improvement",
+        "previous_quarter_bmi",
+        "previous_quarter_compliance",
+        "quarterly_bmi_difference",
+        "quarterly_compliance_difference",
+        "bmi_rolling_2quarters",
+        "compliance_rolling_2quarters",
+        "quarter"
+    ],
+    "categorical_features": [
+        "health_trend"
+    ],
+    "feature_columns": [
+        "current_bmi",
+        "bmi_change",
+        "condition_severity_change",
+        "nutritional_gap_score",
+        "compliance_rate",
+        "compliance_improvement",
+        "previous_quarter_bmi",
+        "previous_quarter_compliance",
+        "quarterly_bmi_difference",
+        "quarterly_compliance_difference",
+        "bmi_rolling_2quarters",
+        "compliance_rolling_2quarters",
+        "quarter",
+        "health_trend"
+    ],
+    "excluded_empty_features": [],
+    "selection_metric": "macro_f1",
+    "validation_macro_f1": 0.6801405817584931,
+    "dummy_baseline_macro_f1": 0.30416666666666664,
+    "persistence_baseline_macro_f1": 0.6433155993747404,
+    "outperformed_baselines": false,
+    "training_rows": 10543,
+    "validation_rows": 2262,
+    "random_state": 42,
+    "sklearn_version": "1.10.0",
+    "data_source": "NutriRecIndia19M",
+    "is_synthetic": true,
+    "clinical_validation": false,
+    "probability_calibrated": false,
+    "test_evaluation_completed": false,
+    "deployment_ready": false,
+    "feature_count": 14,
+    "target_column": "next_quarter_health_trend",
+    "task_type": "multiclass_classification",
+    "original_validation_macro_f1": 0.6227484419861915,
+    "validation_accuracy": 0.9155614500442086,
+    "validation_balanced_accuracy": 0.7630652588206127,
+    "validation_weighted_f1": 0.9216968739586684,
+    "absolute_improvement": 0.05739213977230162,
+    "relative_improvement_percent": 9.215942731105894,
+    "optimization_improved": true,
+    "baseline_passed": true,
+    "best_parameters": {
+        "n_estimators": 300,
+        "max_depth": 7,
+        "learning_rate": 0.012487411394944501,
+        "subsample": 0.6504719129344498,
+        "colsample_bytree": 0.6748471356925655,
+        "min_child_weight": 9,
+        "reg_lambda": 0.32928368691814275,
+        "weight_mode": "balanced"
+    },
+    "weight_mode": "balanced",
+    "optimization_method": "Optuna TPE",
+    "cross_validation": "GroupKFold",
+    "cross_validation_folds": 3,
+    "trials_per_algorithm": 20,
+    "prediction_label_mode": "encoded",
+    "output_labels": [
+        "declining",
+        "improving",
+        "stable"
+    ],
+    "feature_type_inference_used": false,
+    "test_data_used_for_tuning": false,
+    "fresh_holdout_required": true,
+    "label_mapping": {
+        "declining": 0,
+        "improving": 1,
+        "stable": 2
+    },
+    "label_classes": [
+        "declining",
+        "improving",
+        "stable"
+    ],
+    "class_names": [
+        "declining",
+        "improving",
+        "stable"
+    ],
+    "reverse_label_mapping": {
+        "0": "declining",
+        "1": "improving",
+        "2": "stable"
+    }
+}
