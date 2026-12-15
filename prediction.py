@@ -17,12 +17,124 @@ logger = logging.getLogger(__name__)
 
 
 # =====================================================
+# NUMERIC FEATURE VALIDATION
+# =====================================================
+
+NUMERIC_RANGES = {
+    # Food model
+    "recorded_condition_count": (0, 11),
+    "condition_status_unknown": (0, 1),
+    "hour_sin": (-1, 1),
+    "hour_cos": (-1, 1),
+
+    # Compliance model
+    "health_compliance_rate": (0, 1),
+    "previous_week_compliance": (0, 1),
+    "weekly_compliance_change": (-1, 1),
+    "compliance_rolling_3weeks": (0, 1),
+    "compliance_rolling_4weeks": (0, 1),
+    "compliance_std_4weeks": (0, 1),
+    "month": (1, 12),
+    "week_of_year": (1, 53),
+
+    # Health model
+    "compliance_rate": (0, 1),
+    "previous_quarter_compliance": (0, 1),
+    "quarterly_compliance_difference": (-1, 1),
+    "compliance_rolling_2quarters": (0, 1),
+    "quarter": (1, 4),
+}
+
+INTEGER_FEATURES = {
+    "recorded_condition_count",
+    "condition_status_unknown",
+    "month",
+    "week_of_year",
+    "quarter",
+}
+
+POSITIVE_FEATURES = {
+    "age",
+    "calculated_bmi",
+    "current_bmi",
+    "previous_quarter_bmi",
+    "bmi_rolling_2quarters",
+}
+
+NULLABLE_NUMERIC_FEATURES = {
+    # Unknown recorded condition history
+    "recorded_condition_count",
+
+    # Missing weekly history
+    "previous_week_compliance",
+    "weekly_compliance_change",
+    "compliance_rolling_3weeks",
+    "compliance_rolling_4weeks",
+    "compliance_std_4weeks",
+
+    # Missing quarterly history
+    "previous_quarter_bmi",
+    "previous_quarter_compliance",
+    "quarterly_bmi_difference",
+    "quarterly_compliance_difference",
+    "bmi_rolling_2quarters",
+    "compliance_rolling_2quarters",
+}
+
+
+def validate_numeric_range(column, number):
+
+    if column.startswith("has_"):
+
+        if number not in (0, 1):
+
+            raise HTTPException(
+                status_code=422,
+                detail=f"{column} must be 0 or 1"
+            )
+
+    if column in POSITIVE_FEATURES:
+
+        if number <= 0:
+
+            raise HTTPException(
+                status_code=422,
+                detail=f"{column} must be positive"
+            )
+
+    if column in INTEGER_FEATURES:
+
+        if not number.is_integer():
+
+            raise HTTPException(
+                status_code=422,
+                detail=f"{column} must be an integer"
+            )
+
+    if column in NUMERIC_RANGES:
+
+        minimum, maximum = NUMERIC_RANGES[column]
+
+        if not minimum <= number <= maximum:
+
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Numeric value out of range",
+                    "feature": column,
+                    "minimum": minimum,
+                    "maximum": maximum
+                }
+            )
+
+
+# =====================================================
 # REQUEST SCHEMAS
 # =====================================================
 
 class PredictionRequest(BaseModel):
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     synthetic_data: bool
     features: dict[str, Any]
@@ -30,8 +142,7 @@ class PredictionRequest(BaseModel):
 
 class CombinedPredictionRequest(BaseModel):
 
-    model_config = ConfigDict(extra="forbid")
-
+    model_config = ConfigDict(extra="forbid", strict=True)
     synthetic_data: bool
 
     food: dict[str, Any]
@@ -95,6 +206,15 @@ def prepare_input(model, features):
 
                 value = features[column]
 
+                if value is None:
+                    if column in NULLABLE_NUMERIC_FEATURES or column.startswith("has_"):
+                        cleaned[column] = np.nan
+                        continue
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"{column} cannot be null"
+                    )
+
                 if (
                     isinstance(value, bool)
                     or not isinstance(value, (int, float))
@@ -120,6 +240,7 @@ def prepare_input(model, features):
                         detail=f"{column} must be finite"
                     )
 
+                validate_numeric_range(column, number)
                 cleaned[column] = number
 
         elif name == "categorical":
@@ -230,6 +351,18 @@ def run_prediction(
         ):
             raise ValueError("Non-finite prediction")
 
+        if model_name == "dietary_compliance":
+            if type(prediction) not in (int, float) or not math.isfinite(prediction):
+                raise ValueError("Invalid compliance prediction")
+            prediction = float(np.clip(prediction, 0.0, 1.0))
+        else:
+            expected_classes = {
+                "food_recommendation": [0, 1],
+                "health_trend": [0, 1, 2],
+            }[model_name]
+            if type(prediction) is not int or prediction not in expected_classes:
+                raise ValueError("Invalid predicted class")
+
         result = {
             "status": "SUCCESS",
             "model": model_name,
@@ -248,7 +381,16 @@ def run_prediction(
                 dataframe
             )[0]
 
-            if not np.isfinite(probabilities).all():
+            labels = [json_value(label) for label in model.classes_]
+            if (
+                model_name == "dietary_compliance"
+                or labels != expected_classes
+                or probabilities.shape != (len(labels),)
+                or not np.isfinite(probabilities).all()
+                or np.any(probabilities < 0)
+                or np.any(probabilities > 1)
+                or not math.isclose(float(np.sum(probabilities)), 1.0, abs_tol=1e-5)
+            ):
                 raise ValueError("Invalid probabilities")
 
             result["class_probabilities"] = {
@@ -260,6 +402,9 @@ def run_prediction(
                     probabilities
                 )
             }
+
+        if model_name != "dietary_compliance" and "class_probabilities" not in result:
+            raise ValueError("Missing class probabilities")
 
         if model_name == "food_recommendation":
 
@@ -285,7 +430,7 @@ def run_prediction(
 
     except Exception:
 
-        logger.exception(
+        logger.error(
             "Prediction failed for %s",
             model_name
         )

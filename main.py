@@ -17,10 +17,12 @@ from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
+
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from prediction import create_prediction_router
+from security import ResearchSecurityMiddleware
 
 
 # ==========================================================
@@ -28,7 +30,7 @@ from prediction import create_prediction_router
 # ==========================================================
 
 APP_NAME = "NutriCare AI"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "models"
@@ -426,6 +428,12 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
+app.add_middleware(
+    ResearchSecurityMiddleware,
+    max_request_bytes=64 * 1024,
+    rate_limit_requests=30,
+    rate_limit_window=60,
+)
 
 # ==========================================================
 # 12. RESEARCH API ACCESS CONTROL
