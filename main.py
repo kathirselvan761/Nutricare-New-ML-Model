@@ -1,7 +1,7 @@
 
 # ==========================================================
 # NUTRICARE AI - FASTAPI ML BACKEND
-# Version: 1.1.0
+# Version: 1.2.0
 # GET APIs + POST Prediction APIs
 # Research Prototype Only
 # ==========================================================
@@ -17,12 +17,13 @@ from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
-
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from prediction import create_prediction_router
 from security import ResearchSecurityMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 
 # ==========================================================
@@ -428,12 +429,21 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
+
+# Security middleware and privacy-safe schema errors
 app.add_middleware(
     ResearchSecurityMiddleware,
-    max_request_bytes=64 * 1024,
-    rate_limit_requests=30,
-    rate_limit_window=60,
+    research_enabled=RESEARCH_PREDICTIONS_ENABLED,
+    api_key=RESEARCH_API_KEY,
+    body_timeout=10,
+    max_concurrent=4,
 )
+
+@app.exception_handler(RequestValidationError)
+async def private_validation_error(request, exc):
+    # Do not return input, body, dynamic field names or exception context.
+    return JSONResponse(status_code=422, content={"detail": "Invalid request schema"})
+
 
 # ==========================================================
 # 12. RESEARCH API ACCESS CONTROL
